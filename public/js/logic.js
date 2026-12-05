@@ -189,6 +189,28 @@ export function computeMonthSummary(settings, expenses, month) {
   return { month: target, rows, totals };
 }
 
+// 請求が未入力のまま忘れられている月を探す。
+// 水道のように2ヶ月に1回しか請求が来ない項目は、カレンダー上かならず空の月ができる。
+// その空月を入力漏れと誤解しないよう、前後の月に請求が入っていれば催促しない
+// (翌月がまだ当月なら、請求が届いていないだけなので同じく催促しない)。
+// counts: Map<計上月, その項目の件数>
+export function missingBillMonths(category, counts, startMonth, homeMonth) {
+  const out = [];
+  if (!category.active || category.type !== 'utility') return out;
+  const every = category.billingEveryMonths ?? 1;
+  const n = (m) => counts.get(m) ?? 0;
+  for (let m = startMonth; m < homeMonth; m = nextMonth(m)) {
+    if (n(m) > 0) continue;
+    if (every > 1) {
+      if (n(prevMonth(m)) > 0) continue;
+      const nx = nextMonth(m);
+      if (nx >= homeMonth || n(nx) > 0) continue;
+    }
+    out.push(m);
+  }
+  return out;
+}
+
 // ---------- 買い物リスト ----------
 // 品目: { id, name, categoryId, checked, by, createdAt, checkedAt }
 

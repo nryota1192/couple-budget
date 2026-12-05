@@ -16,6 +16,7 @@ import {
   shoppingCategories,
   groupShoppingItems,
   shoppingMemo,
+  missingBillMonths,
 } from './logic.js';
 
 const $app = document.getElementById('app');
@@ -75,6 +76,10 @@ function toast(msg) {
 
 const settings = () => store.getData().settings;
 const expenses = () => store.getData().expenses;
+// りょうたが出す額。未設定の家計簿は折半だった前提で、こころさんと同額とみなす
+const ownFund = () => settings().ownFund ?? settings().monthlyFund ?? 0;
+// ボーナスなど、その月だけの臨時入金(予算合計との比較表示にだけ使う)
+const extraFund = (month) => settings().extraFunds?.[month] ?? 0;
 // 表示上の「今月」(開始月より前なら開始月)
 const homeMonth = () => {
   const m = currentMonth();
@@ -321,14 +326,18 @@ function catCard(row, isCurrentMonth) {
 function pendingUtilities() {
   const home = homeMonth();
   const out = [];
-  for (let m = settings().startMonth; m < home; m = nextMonth(m)) {
-    for (const row of computeMonthSummary(settings(), expenses(), m).rows) {
-      if (row.category.active && row.category.type === 'utility' && row.entryCount === 0) {
-        out.push({ month: m, name: row.category.name });
-      }
+  for (const cat of settings().categories) {
+    const counts = new Map();
+    for (const e of expenses()) {
+      if (e.categoryId !== cat.id) continue;
+      const m = expenseMonth(e);
+      counts.set(m, (counts.get(m) ?? 0) + 1);
+    }
+    for (const m of missingBillMonths(cat, counts, settings().startMonth, home)) {
+      out.push({ month: m, name: cat.name });
     }
   }
-  return out;
+  return out.sort((a, b) => (a.month < b.month ? -1 : a.month > b.month ? 1 : 0));
 }
 
 function renderHome() {
@@ -917,15 +926,25 @@ function renderSettings() {
       </label>
       <button class="btn primary" id="save-budgets">予算を保存</button>
     </div>
-    <div class="section-title">預かり金</div>
+    <div class="section-title">毎月の入金</div>
     <div class="card">
       <div class="field">
         <label>こころさんから預かる金額(月)</label>
         <input id="fund-input" class="num" type="number" inputmode="numeric" min="0" step="1000"
           value="${settings().monthlyFund ?? 0}" style="text-align:right" />
       </div>
-      <button class="btn ghost" id="save-fund">預かり金を保存</button>
-      <p class="note" style="margin-bottom:0">メイン画面には表示されません。予算(折半で一人あたり)との比較の目安に使います。</p>
+      <div class="field">
+        <label>りょうたが出す金額(月)</label>
+        <input id="own-input" class="num" type="number" inputmode="numeric" min="0" step="1000"
+          value="${ownFund()}" style="text-align:right" />
+      </div>
+      <div class="field">
+        <label>臨時の入金(${monthLabel(month)}だけ・ボーナスなど)</label>
+        <input id="extra-input" class="num" type="number" inputmode="numeric" min="0" step="1000"
+          value="${extraFund(month)}" style="text-align:right" />
+      </div>
+      <button class="btn ghost" id="save-fund">入金額を保存</button>
+      <p class="note" style="margin-bottom:0">メイン画面には表示されません。予算合計との比較の目安に使います。折半でなくても構いません。</p>
     </div>
     <div class="section-title">この端末の使用者</div>
     <div class="card">
@@ -962,15 +981,19 @@ function renderSettings() {
 
   const inputs = [...$app.querySelectorAll('[data-budget]')];
   const note = document.getElementById('sum-note');
+  const fundInputs = ['fund-input', 'own-input', 'extra-input'].map((id) => document.getElementById(id));
+  const num = (el) => Math.floor(Number(el.value)) || 0;
   const updateSum = () => {
-    const total = inputs.reduce((s, i) => s + (Math.floor(Number(i.value)) || 0), 0);
-    const half = Math.round(total / 2);
-    const fund = settings().monthlyFund ?? 0;
-    note.classList.toggle('bad', half !== fund);
-    note.innerHTML = `予算合計 <b class="num">${yen(total)}</b>(折半で一人 ${yen(half)})`
-      + (half === fund ? ' = 預かり金と同額' : `<br>預かり金 ${yen(fund)} との差 ${yen(half - fund)}`);
+    const total = inputs.reduce((s, i) => s + num(i), 0);
+    const income = fundInputs.reduce((s, i) => s + num(i), 0);
+    const diff = income - total;
+    // 入金と予算が食い違うのは異常ではない(余らせる月も、ボーナスを積立に回す月もある)。
+    // 事実だけを出して、警告色は付けない
+    note.innerHTML = `予算合計 <b class="num">${yen(total)}</b> / ${monthLabel(month)}の入金 ${yen(income)}`
+      + (diff === 0 ? '<br>ぴったり同額です'
+        : diff > 0 ? `<br>入金のほうが ${yen(diff)} 多い` : `<br>予算のほうが ${yen(-diff)} 多い`);
   };
-  inputs.forEach((i) => i.addEventListener('input', updateSum));
+  [...inputs, ...fundInputs].forEach((i) => i.addEventListener('input', updateSum));
   updateSum();
 
   document.getElementById('save-budgets').addEventListener('click', async () => {
@@ -992,11 +1015,19 @@ function renderSettings() {
 
   document.getElementById('save-fund').addEventListener('click', async () => {
     const val = Math.floor(Number(document.getElementById('fund-input').value));
-    if (!Number.isFinite(val) || val < 0) { toast('預かり金の金額が不正です'); return; }
+    const own = Math.floor(Number(document.getElementById('own-input').value));
+    const extra = Math.floor(Number(document.getElementById('extra-input').value));
+    if ([val, own, extra].some((v) => !Number.isFinite(v) || v < 0)) {
+      toast('入金額が不正です'); return;
+    }
     const s = structuredClone(settings());
     s.monthlyFund = val;
+    s.ownFund = own;
+    s.extraFunds = { ...(s.extraFunds ?? {}) };
+    if (extra > 0) s.extraFunds[month] = extra;
+    else delete s.extraFunds[month];
     await store.saveSettings(s);
-    toast('預かり金を保存しました');
+    toast('入金額を保存しました');
   });
 
   document.getElementById('save-pin').addEventListener('click', async () => {

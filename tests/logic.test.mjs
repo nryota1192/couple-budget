@@ -12,6 +12,7 @@ import {
   isActiveInMonth,
   householdAmount,
   validateBackup,
+  missingBillMonths,
 } from '../public/js/logic.js';
 import { defaultSettings, migrateSettings } from '../public/js/defaults.js';
 
@@ -309,4 +310,47 @@ test('合計: 残り合計は光熱費+変動費のみ、固定費・積立は�
   // 光熱費: 電気6,000 + ガス4,000 + 水道6,000 / 変動費: 食費36,000 + 教育10,000 + 日用品6,000 + 共通10,000
   assert.equal(totals.spendableRemaining, 16000 + 62000);
   assert.equal(totals.savingsBalance, 10000);
+});
+
+// ---------- 請求の入力漏れ検出 ----------
+
+const util = (over) => ({ id: 'water', name: '水道代', type: 'utility', active: true, ...over });
+const counts = (obj) => new Map(Object.entries(obj));
+
+test('請求漏れ: 毎月請求の項目は、空いた過去月をそのまま検出する', () => {
+  const cat = util({});
+  const got = missingBillMonths(cat, counts({ '2026-08': 1, '2026-10': 1 }), '2026-08', '2026-11');
+  assert.deepEqual(got, ['2026-09']);
+});
+
+test('請求漏れ: 当月は請求待ちなので検出しない', () => {
+  const cat = util({});
+  const got = missingBillMonths(cat, counts({ '2026-08': 1 }), '2026-08', '2026-09');
+  assert.deepEqual(got, []);
+});
+
+test('請求漏れ: 2ヶ月に1回の項目は、前月に請求があれば空月を検出しない', () => {
+  const cat = util({ billingEveryMonths: 2 });
+  // 8月と10月に請求 → 9月・11月は空だが正常
+  const got = missingBillMonths(cat, counts({ '2026-08': 1, '2026-10': 1 }), '2026-08', '2026-12');
+  assert.deepEqual(got, []);
+});
+
+test('請求漏れ: 2ヶ月に1回の項目は、翌月がまだ当月なら検出しない', () => {
+  const cat = util({ billingEveryMonths: 2 });
+  // 9月に請求 → 10月・11月は空。11月の翌月(12月)は当月なので、まだ届いていないだけ
+  const got = missingBillMonths(cat, counts({ '2026-09': 2 }), '2026-08', '2026-12');
+  assert.deepEqual(got, []);
+});
+
+test('請求漏れ: 2ヶ月に1回でも、前後とも空で翌月が過去なら検出する', () => {
+  const cat = util({ billingEveryMonths: 2 });
+  // 9月に請求のあと 10月〜1月が空。当月2月なので10月〜12月は前後とも空
+  const got = missingBillMonths(cat, counts({ '2026-09': 1 }), '2026-08', '2027-02');
+  assert.deepEqual(got, ['2026-11', '2026-12']);
+});
+
+test('請求漏れ: 使っていない項目・光熱費以外は対象外', () => {
+  assert.deepEqual(missingBillMonths(util({ active: false }), counts({}), '2026-08', '2026-11'), []);
+  assert.deepEqual(missingBillMonths(util({ type: 'variable' }), counts({}), '2026-08', '2026-11'), []);
 });
