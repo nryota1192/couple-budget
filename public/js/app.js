@@ -16,6 +16,7 @@ import {
   shoppingCategories,
   groupShoppingItems,
   shoppingMemo,
+  isHouseholdCategory,
   missingBillMonths,
 } from './logic.js';
 
@@ -426,7 +427,7 @@ function renderAdd(editId) {
   const editing = editId ? expenses().find((e) => e.id === editId) : null;
   if (editId && !editing) { go('history'); return; }
   const cats = [...settings().categories]
-    .filter((c) => c.active && c.type !== 'fixed')
+    .filter((c) => c.active && c.type !== 'fixed' && isHouseholdCategory(c))
     .sort((a, b) => a.sortOrder - b.sortOrder);
   const months = selectableMonths();
 
@@ -738,7 +739,9 @@ function renderShopping() {
     ${groups.length === 0 ? '<div class="empty">リストは空です。買うものを追加しましょう</div>' : ''}
     ${groups.map((g) => {
       const checked = g.items.filter((i) => i.checked);
-      const remaining = g.category ? remainingOf(g.category.id) : undefined;
+      // 個人の買い物には家計の予算が無いので「残り」は出さない
+      const remaining = g.category && isHouseholdCategory(g.category)
+        ? remainingOf(g.category.id) : undefined;
       return `
         <div class="section-title shop-group-title">
           <span>${g.category ? `${iconFor(g.category)} ${esc(g.category.name)}` : 'その他'}</span>
@@ -755,7 +758,7 @@ function renderShopping() {
               ${i.by ? `<span class="shop-by">${esc(i.by)}</span>` : ''}
               <button type="button" class="shop-del" data-remove="${i.id}" aria-label="${esc(i.name)}を削除">✕</button>
             </div>`).join('')}
-          ${checked.length && g.category ? `
+          ${checked.length && g.category && isHouseholdCategory(g.category) ? `
             <button type="button" class="btn ghost btn-small shop-record" data-record="${g.category.id}">
               ✓の${checked.length}品を${esc(g.category.name)}に記録する
             </button>` : ''}
@@ -858,7 +861,8 @@ function renderReport() {
   const month = ui.reportMonth ?? homeMonth();
   ui.reportMonth = month;
   const summary = computeMonthSummary(settings(), expenses(), month);
-  const rows = summary.rows.filter((r) => r.category.active && isActiveInMonth(r));
+  const rows = summary.rows.filter((r) =>
+    r.category.active && isHouseholdCategory(r.category) && isActiveInMonth(r));
   const sum = (f) => rows.reduce((s, r) => s + f(r), 0);
   const canPrev = month > settings().startMonth;
   const canNext = month < currentMonth();
@@ -904,7 +908,10 @@ function renderReport() {
 // ---------- 設定 ----------
 function renderSettings() {
   const month = homeMonth();
-  const cats = [...settings().categories].sort((a, b) => a.sortOrder - b.sortOrder);
+  // 個人の買い物は予算を持たないので、予算欄には出さない
+  const cats = [...settings().categories]
+    .filter(isHouseholdCategory)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
   $app.innerHTML = `
     <header class="app-header"><h1>設定</h1><span class="month">${monthLabel(month)}以降に適用</span></header>
     <div class="section-title">項目別の月予算</div>

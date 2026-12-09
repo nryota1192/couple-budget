@@ -13,6 +13,7 @@ import {
   householdAmount,
   validateBackup,
   missingBillMonths,
+  isHouseholdCategory,
 } from '../public/js/logic.js';
 import { defaultSettings, migrateSettings } from '../public/js/defaults.js';
 
@@ -233,8 +234,9 @@ test('表示: まだ存在しない月の項目は隠し、繰越が残る月は
   s.categories.push(moving);
   assert.equal(isActiveInMonth(rowOf(computeMonthSummary(s, [], '2026-08'), 'moving')), false);
   assert.equal(isActiveInMonth(rowOf(computeMonthSummary(s, [], '2026-09'), 'moving')), true);
-  // 既存の項目は当然すべて表示される
-  for (const r of computeMonthSummary(s, [], '2026-08').rows.filter((x) => x.category.id !== 'moving')) {
+  // 既存の項目は当然すべて表示される(予算を持たない個人の買い物は対象外)
+  for (const r of computeMonthSummary(s, [], '2026-08').rows
+    .filter((x) => x.category.id !== 'moving' && isHouseholdCategory(x.category))) {
     assert.equal(isActiveInMonth(r), true, `${r.category.name} が隠れてはいけない`);
   }
 });
@@ -244,6 +246,7 @@ test('項目名: 短い名称になっている', () => {
   assert.deepEqual(names, [
     '家賃', '電気代', 'ガス代', '水道代', '保険',
     '食費', '教育費', '家電積立', '日用品', '共通費',
+    'こころの買い物', 'りょうたの買い物',
   ]);
 });
 

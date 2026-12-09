@@ -27,8 +27,18 @@ export function defaultSettings() {
       cat('appliance', '家電積立', 'savings', 8, 10000),
       cat('household', '日用品', 'variable', 9, 6000),
       cat('shared', '共通費', 'variable', 10, 10000),
+      ...personalCategories(),
     ],
   };
+}
+
+// 個人の買い物。自分のお金で買うものなので予算は持たず(0円)、
+// 家計の合計にも入らない。買い物リストに並べて相方に頼めるようにするための項目。
+function personalCategories() {
+  return [
+    cat('kokoro', 'こころの買い物', 'personal', 13, 0),
+    cat('ryota', 'りょうたの買い物', 'personal', 14, 0),
+  ];
 }
 
 // 旧名称で保存済みの世帯を新名称に移行する(ユーザーが独自に付けた名前は変更しない)。
@@ -50,6 +60,13 @@ export function migrateSettings(settings) {
       changed = true;
     }
   }
+  // あとから増やした項目を、すでに使っている世帯にも足す。
+  // 判定はidの有無だけなので、ユーザーが active:false にした項目は勝手に復活しない
+  for (const add of personalCategories()) {
+    if (settings.categories.some((c) => c.id === add.id)) continue;
+    settings.categories.push(add);
+    changed = true;
+  }
   return changed;
 }
 
@@ -57,9 +74,9 @@ export function migrateSettings(settings) {
 const ICONS = {
   rent: '🏠', electricity: '⚡', gas: '🔥', water: '💧', insurance: '🛡️',
   food: '🍚', education: '📚', appliance: '🔌', household: '🧴', shared: '👫',
-  moving: '📦', trip: '✈️',
+  moving: '📦', trip: '✈️', kokoro: '🧺', ryota: '🎒',
 };
-const TYPE_ICONS = { fixed: '🏠', utility: '💡', variable: '🛒', savings: '💰' };
+const TYPE_ICONS = { fixed: '🏠', utility: '💡', variable: '🛒', savings: '💰', personal: '🙋' };
 
 // 追加された項目でもアイコンが出るよう、種別で代替する
 export const iconFor = (category) => ICONS[category.id] ?? TYPE_ICONS[category.type] ?? '•';
@@ -69,4 +86,5 @@ export const TYPE_LABELS = {
   utility: '光熱費',
   variable: '変動費',
   savings: '積立',
+  personal: '個人',
 };

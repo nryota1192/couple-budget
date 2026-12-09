@@ -5,18 +5,62 @@ import {
   groupShoppingItems,
   shoppingMemo,
   computeMonthSummary,
+  isHouseholdCategory,
+  effectiveBudget,
 } from '../public/js/logic.js';
-import { defaultSettings } from '../public/js/defaults.js';
+import { defaultSettings, migrateSettings } from '../public/js/defaults.js';
 
 const item = (id, name, categoryId, { checked = false, createdAt = 0, by = '' } = {}) =>
   ({ id, name, categoryId, checked, createdAt, by, checkedAt: checked ? createdAt : null });
 
 test('選べる項目: 店で買う項目だけ(固定費・光熱費は出さない)', () => {
   const ids = shoppingCategories(defaultSettings().categories).map((c) => c.id);
-  assert.deepEqual(ids, ['food', 'education', 'appliance', 'household', 'shared']);
+  assert.deepEqual(ids,
+    ['food', 'education', 'appliance', 'household', 'shared', 'kokoro', 'ryota']);
   for (const excluded of ['rent', 'insurance', 'electricity', 'gas', 'water']) {
     assert.ok(!ids.includes(excluded), `${excluded} は買い物リストに出さない`);
   }
+});
+
+test('個人の買い物: 買い物リストには出るが、家計の予算・支出・残りには入らない', () => {
+  const s = defaultSettings();
+  const personal = s.categories.filter((c) => !isHouseholdCategory(c));
+  assert.deepEqual(personal.map((c) => c.id), ['kokoro', 'ryota']);
+  assert.deepEqual(shoppingCategories(s.categories).slice(-2).map((c) => c.id),
+    ['kokoro', 'ryota'], '買い物リストでは最後に並ぶ');
+
+  // 個人の項目があっても家計の合計は変わらない
+  const withPersonal = computeMonthSummary(s, [], '2026-08').totals;
+  const household = { ...s, categories: s.categories.filter(isHouseholdCategory) };
+  assert.deepEqual(withPersonal, computeMonthSummary(household, [], '2026-08').totals);
+});
+
+test('個人の買い物: 万一支出が記録されても家計の合計を動かさない', () => {
+  const s = defaultSettings();
+  const expense = { id: 'x', date: '2026-08-10', categoryId: 'kokoro', amount: 30000, memo: '' };
+  const before = computeMonthSummary(s, [], '2026-08').totals;
+  const after = computeMonthSummary(s, [expense], '2026-08').totals;
+  assert.deepEqual(after, before);
+});
+
+test('個人の買い物: 予算は0円のまま(予算合計を膨らませない)', () => {
+  for (const c of defaultSettings().categories.filter((x) => !isHouseholdCategory(x))) {
+    assert.equal(effectiveBudget(c, '2026-08'), 0);
+    assert.equal(effectiveBudget(c, '2027-04'), 0);
+  }
+});
+
+test('個人の買い物: すでに使っている世帯にも足すが、消した項目は復活させない', () => {
+  const s = defaultSettings();
+  s.categories = s.categories.filter(isHouseholdCategory); // 個人項目がまだ無い状態
+  assert.equal(migrateSettings(s), true);
+  assert.deepEqual(s.categories.slice(-2).map((c) => c.id), ['kokoro', 'ryota']);
+  assert.equal(migrateSettings(s), false, '2回目は何もしない');
+
+  s.categories.find((c) => c.id === 'kokoro').active = false;
+  assert.equal(migrateSettings(s), false);
+  assert.equal(s.categories.filter((c) => c.id === 'kokoro').length, 1, '重複して増えない');
+  assert.ok(!shoppingCategories(s.categories).some((c) => c.id === 'kokoro'));
 });
 
 test('選べる項目: 無効化した項目は出さず、途中で追加した積立は出す', () => {
@@ -26,7 +70,7 @@ test('選べる項目: 無効化した項目は出さず、途中で追加した
     sortOrder: 11, active: true, budgets: [{ from: '2026-09', amount: 20000 }] });
   const ids = shoppingCategories(s.categories).map((c) => c.id);
   assert.ok(!ids.includes('education'));
-  assert.equal(ids.at(-1), 'moving');
+  assert.deepEqual(ids.slice(-3), ['moving', 'kokoro', 'ryota']);
 });
 
 test('並べ方: 項目の並び順でまとまり、未チェックが上・チェック済みが下(それぞれ追加順)', () => {

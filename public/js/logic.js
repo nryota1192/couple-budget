@@ -2,7 +2,7 @@
 //
 // 月は "YYYY-MM"、日付は "YYYY-MM-DD" の文字列で扱う(辞書順=時系列順)。
 // 項目(category):
-//   { id, name, type: 'fixed'|'utility'|'variable'|'savings',
+//   { id, name, type: 'fixed'|'utility'|'variable'|'savings'|'personal',
 //     active: bool, sortOrder: number,
 //     budgets: [{ from: "YYYY-MM", amount: number }]  // from昇順。fromの月以降に適用
 //   }
@@ -18,6 +18,13 @@ export function monthOfDate(dateStr) {
 // あとで返ってくるお金なので、最初から予算に計上しない。
 export function householdAmount(e) {
   return e.amount - (e.advance ?? 0);
+}
+
+// 家計のお財布から出る項目かどうか。
+// 'personal'(こころ/りょうたが自分のお金で買うもの)は家計の予算ではないので、
+// 予算・支出・残りのどの合計にも入れない。買い物リストに並べるためだけの項目。
+export function isHouseholdCategory(category) {
+  return category.type !== 'personal';
 }
 
 // バックアップJSONの検証。壊れたファイルで家計簿を上書きしないための門番。
@@ -174,7 +181,7 @@ export function computeMonthSummary(settings, expenses, month) {
     rows.push(row);
   }
 
-  const active = rows.filter((r) => r.category.active);
+  const active = rows.filter((r) => r.category.active && isHouseholdCategory(r.category));
   const totals = {
     budget: active.reduce((s, r) => s + r.budget, 0),
     spent: active.reduce((s, r) => s + r.spent, 0),
@@ -214,10 +221,12 @@ export function missingBillMonths(category, counts, startMonth, homeMonth) {
 // ---------- 買い物リスト ----------
 // 品目: { id, name, categoryId, checked, by, createdAt, checkedAt }
 
-// 買い物リストで選べる項目。家賃・保険(固定費)や光熱費は店で買うものではないので除く
+// 買い物リストで選べる項目。家賃・保険(固定費)や光熱費は店で買うものではないので除く。
+// 個人の買い物(personal)は家計の予算には入らないが、一緒に買い出しへ行くので並べる
+const SHOPPABLE_TYPES = new Set(['variable', 'savings', 'personal']);
 export function shoppingCategories(categories) {
   return [...categories]
-    .filter((c) => c.active && (c.type === 'variable' || c.type === 'savings'))
+    .filter((c) => c.active && SHOPPABLE_TYPES.has(c.type))
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
